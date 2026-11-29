@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dsp/HarmonicOrderMagnetization.h"
+#include "dsp/HarmonicOrderSensitivity.h"
 
 #include <algorithm>
 #include <array>
@@ -71,9 +72,11 @@ public:
     {
         state_.fill({});
         ready_ = false;
+        peakMix_ = 0.0;
     }
 
-    void set(OrderDynamicsSettings dynamics, OrderMemorySettings memory) noexcept
+    void set(OrderDynamicsSettings dynamics, OrderMemorySettings memory,
+             OrderDetectorSettings detector = {}, bool observeDynamics = false) noexcept
     {
         if (!ready_)
             state_.fill({});
@@ -95,8 +98,21 @@ public:
 
         useDynamics_ = dynamics.enabled;
         useMemory_ = memory.enabled;
+        observeDynamics_ = observeDynamics;
         model_ = memory.model;
         link_ = dynamics.stereoLink;
+        const auto peakAttack = finite(detector.peakAttackMs,0.02,25.0,0.25);
+        const auto peakRelease = finite(detector.peakReleaseMs,1.0,1000.0,30.0);
+        if (peakAttackMs_ != peakAttack || peakReleaseMs_ != peakRelease || !ready_)
+        {
+            peakAttackMs_ = peakAttack;
+            peakReleaseMs_ = peakRelease;
+            peakAttack_ = coefficient(0.001*peakAttack);
+            peakRelease_ = coefficient(0.001*peakRelease);
+        }
+        detectorMode_ = detector.mode;
+        peakMixTarget_ = detector.mode == OrderDetectorMode::peak ? 1.0
+                       : detector.mode == OrderDetectorMode::hybrid ? 0.5 : 0.0;
         if (dynamics.attackMs != attackMs_ || dynamics.releaseMs != releaseMs_)
         {
             attackMs_ = dynamics.attackMs;
@@ -135,6 +151,7 @@ public:
         {
             live_ = target_;
             detectorGain_ = detectorTarget_;
+            peakMix_ = peakMixTarget_;
         }
         ready_ = true;
     }
@@ -145,6 +162,10 @@ public:
             live_[i] += automation_*(target_[i]-live_[i]);
 
         detectorGain_ += automation_*(detectorTarget_-detectorGain_);
+        peakMix_ += automation_*(peakMixTarget_-peakMix_);
+        if (std::abs(peakMix_-peakMixTarget_) < 1.0e-9)
+            peakMix_ = peakMixTarget_;
+        const bool readPeak = detectorMode_ != OrderDetectorMode::legacy || peakMix_ != 0.0;
         const auto leftEnergy = detectionEnergy(frame[0],state_[0]);
         const auto rightEnergy = channels > 1 ? detectionEnergy(frame[1],state_[1]) : leftEnergy;
         const double linkedEnergy = std::max(leftEnergy,rightEnergy);
@@ -153,16 +174,25 @@ public:
             const auto i = static_cast<std::size_t>(channel);
             auto& x = frame[i];
             auto& s = state_[i];
-            if (useDynamics_)
+            if (useDynamics_ || readPeak || observeDynamics_)
             {
                 const auto energy = link_ ? linkedEnergy : (i == 0 ? leftEnergy : rightEnergy);
                 const auto program = live_[7]*std::min(1.0,4.0*s.slow/(1.0+s.slow));
                 const auto effectiveRelease = fastRelease_+program*(longRelease_-fastRelease_);
                 follow(s.fast,energy,fastAttack_,effectiveRelease);
                 follow(s.slow,energy,slowAttack_,slowRelease_);
+                if (readPeak)
+                    follow(s.peak,std::sqrt(energy),peakAttack_,peakRelease_);
                 s.onset = std::clamp((s.fast-s.slow)/(0.035+s.slow),0.0,1.0);
+            }
+            if (useDynamics_)
+            {
                 const auto threshold = useMemory_ ? live_[0]+live_[12]*std::clamp(s.memory,-1.0,1.0) : live_[0];
-                const auto level = 10.0*std::log10(std::max(s.fast,1.0e-12)) - threshold;
+                const auto reading = detectorReading(i);
+                auto levelDb = reading.rmsDb();
+                if (peakMix_ > 0.0)
+                    levelDb += peakMix_*(reading.peakDb()-levelDb);
+                const auto level = levelDb - threshold;
                 const auto over = softKnee(level,live_[2]);
                 const auto gain = std::pow(10.0,-over*live_[1]/20.0)
                                 * (1.0-0.8*live_[3]*s.slow/(1.0+s.slow));
@@ -224,6 +254,24 @@ public:
         return useDynamics_ ? slow/(1.0+slow) : 0.0;
     }
 
+    bool detectorActive() const noexcept
+    {
+        return detectorMode_ != OrderDetectorMode::legacy || peakMix_ != 0.0 || observeDynamics_;
+    }
+
+    double onsetState(std::size_t channel) const noexcept { return state_[channel].onset; }
+
+    double phaseDynamicsState(std::size_t channel) const noexcept
+    {
+        const auto slow = state_[channel].slow;
+        return slow/(1.0+slow);
+    }
+
+    OrderDetectorReading detectorReading(std::size_t channel) const noexcept
+    {
+        return {state_[channel].peak,state_[channel].fast};
+    }
+
     double gainResidual(std::size_t channel) const noexcept
     {
         return useDynamics_ ? state_[channel].gainResidual : 0.0;
@@ -246,6 +294,7 @@ private:
     {
         double fast = 0.0, slow = 0.0, bias = 0.0, dc = 0.0, gainResidual = 0.0;
         double detectorLow = 0.0, onset = 0.0, memory = 0.0;
+        double peak = 0.0;
         std::array<double,3> play {};
         OrderMagnetization magnet;
     };
@@ -300,6 +349,7 @@ private:
     std::array<State,2> state_ {};
     std::array<double,13> target_ {}, live_ {};
     OrderMemoryModel model_ = OrderMemoryModel::play;
+    OrderDetectorMode detectorMode_ = OrderDetectorMode::legacy;
     double rate_ = 48000.0;
     float attackMs_ = 0.0f, releaseMs_ = 0.0f;
     float memoryRateMs_ = -1.0f;
@@ -308,6 +358,8 @@ private:
     double longRelease_ = 0.0, detectorPole_ = 0.0, detectorGain_ = 0.0, detectorTarget_ = 0.0;
     double drift_ = 0.0, dcLeak_ = 0.0, automation_ = 0.0;
     double memoryStep_ = 1.0;
-    bool ready_ = false, useDynamics_ = false, useMemory_ = false, link_ = true;
+    double peakAttackMs_ = 0.0, peakReleaseMs_ = 0.0, peakAttack_ = 0.0, peakRelease_ = 0.0;
+    double peakMix_ = 0.0, peakMixTarget_ = 0.0;
+    bool ready_ = false, useDynamics_ = false, useMemory_ = false, link_ = true, observeDynamics_ = false;
 };
 } // namespace amplab

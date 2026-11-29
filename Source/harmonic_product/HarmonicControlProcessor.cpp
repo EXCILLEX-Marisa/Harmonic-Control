@@ -539,6 +539,28 @@ APVTS::ParameterLayout HarmonicControlAudioProcessor::createParameterLayout()
     layout.add(floating(amplab::orderBroadbandHzId,"HC Input Filter Frequency",20.0f,20000.0f,0.1f,1000.0f,0.35f," Hz"));
     layout.add(floating(amplab::orderBroadbandQId,"HC Input Filter Q",0.3f,4.0f,0.0001f,0.7071f));
 
+    // 0.3 development parameters are append-only after the RC3 inventory.
+    layout.add(choice(amplab::orderPhaseReferenceId,"HC Phase Reference",{ "Absolute", "Fundamental-relative" },0));
+    layout.add(floating(amplab::orderPhaseSlopeId,"HC Phase Slope",-180.0f,180.0f,0.01f,0.0f,1.0f," deg/order"));
+    layout.add(floating(amplab::orderPhaseCurvatureId,"HC Phase Curvature",-45.0f,45.0f,0.01f,0.0f,1.0f," deg/order^2"));
+    layout.add(floating(amplab::orderPhaseOddEvenId,"HC Odd/Even Phase",-180.0f,180.0f,0.01f,0.0f,1.0f," deg"));
+    layout.add(choice(amplab::orderDetectorModeId,"HC Detector Mode",{ "Legacy Energy", "Peak", "RMS", "Hybrid" },0));
+    layout.add(floating(amplab::orderDetectorPeakAttackId,"HC Peak Detector Attack",0.02f,25.0f,0.01f,0.25f,0.35f," ms"));
+    layout.add(floating(amplab::orderDetectorPeakReleaseId,"HC Peak Detector Release",1.0f,1000.0f,0.01f,30.0f,0.35f," ms"));
+    layout.add(floating(amplab::orderSensitivityPeakId,"HC Peak Sensitivity",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(floating(amplab::orderSensitivityRmsId,"HC RMS Sensitivity",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(floating(amplab::orderSensitivityCrestId,"HC Crest Sensitivity",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(floating(amplab::orderSensitivityReferenceId,"HC Sensitivity Reference",-60.0f,0.0f,0.01f,-18.0f,1.0f," dBFS"));
+    layout.add(floating(amplab::orderSensitivityRangeId,"HC Sensitivity Range",0.0f,24.0f,0.01f,12.0f,1.0f," dB"));
+    layout.add(choice(amplab::orderSensitivityTargetId,"HC Sensitivity Target",{ "Harmonic Generator", "Saturation", "Both" },0));
+    layout.add(floating(amplab::orderSensitivityTiltId,"HC Order Sensitivity Tilt",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(floating(amplab::orderSensitivityCurvatureId,"HC Order Sensitivity Curvature",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(choice(amplab::orderPhaseModModeId,"HC Phase Modulation Mode",{ "Legacy Uniform", "Coherent", "Order Weighted" },0));
+    layout.add(choice(amplab::orderPhaseModSourceId,"HC Phase Modulation Source",{ "Off", "Memory", "Dynamics" },0));
+    layout.add(floating(amplab::orderPhaseModDepthId,"HC Phase Modulation Depth",-45.0f,45.0f,0.01f,0.0f,1.0f," deg"));
+    layout.add(floating(amplab::orderPhaseModTiltId,"HC Phase Order Tilt",-1.0f,1.0f,0.0001f,0.0f));
+    layout.add(floating(amplab::orderTransientPhaseId,"HC Transient to Phase",-45.0f,45.0f,0.01f,0.0f,1.0f," deg"));
+
     return layout;
 }
 
@@ -930,6 +952,20 @@ amplab::HarmonicOrdersParameters HarmonicControlAudioProcessor::harmonicOrdersPa
         settings.amplitudes[i] = value(amplab::harmonicOrderAmplitudeIds[i]);
         settings.phasesDegrees[i] = value(amplab::harmonicOrderPhaseIds[i]);
     }
+    settings.phase.relative = value(amplab::orderPhaseReferenceId) >= 0.5f;
+    settings.phase.mode = static_cast<amplab::OrderPhaseModMode>(
+        std::clamp(static_cast<int>(value(amplab::orderPhaseModModeId)),0,2));
+    settings.phase.source = static_cast<amplab::OrderPhaseModSource>(
+        std::clamp(static_cast<int>(value(amplab::orderPhaseModSourceId)),0,2));
+    settings.phase.depth = value(amplab::orderPhaseModDepthId);
+    settings.phase.tilt = value(amplab::orderPhaseModTiltId);
+    settings.phase.transient = value(amplab::orderTransientPhaseId);
+    if (settings.phase.relative)
+    {
+        settings.phase.slope = value(amplab::orderPhaseSlopeId);
+        settings.phase.curvature = value(amplab::orderPhaseCurvatureId);
+        settings.phase.oddEven = value(amplab::orderPhaseOddEvenId);
+    }
     settings.inputDb = value("input_db");
     settings.outputDb = value("output_db");
     settings.master = value(amplab::harmonicOrdersMaster);
@@ -969,7 +1005,25 @@ amplab::HarmonicOrdersParameters HarmonicControlAudioProcessor::harmonicOrdersPa
     }
     auto& dynamics = settings.dynamics;
     dynamics.enabled = value(amplab::orderDynEnableId) >= 0.5f;
-    if (dynamics.enabled)
+    settings.detector.mode = static_cast<amplab::OrderDetectorMode>(
+        std::clamp(static_cast<int>(value(amplab::orderDetectorModeId)),0,3));
+    if (settings.detector.mode != amplab::OrderDetectorMode::legacy)
+    {
+        auto& sensitivity = settings.sensitivity;
+        settings.detector.peakAttackMs = value(amplab::orderDetectorPeakAttackId);
+        settings.detector.peakReleaseMs = value(amplab::orderDetectorPeakReleaseId);
+        sensitivity.peak = value(amplab::orderSensitivityPeakId);
+        sensitivity.rms = value(amplab::orderSensitivityRmsId);
+        sensitivity.crest = value(amplab::orderSensitivityCrestId);
+        sensitivity.referenceDb = value(amplab::orderSensitivityReferenceId);
+        sensitivity.rangeDb = value(amplab::orderSensitivityRangeId);
+        sensitivity.target = static_cast<amplab::OrderSensitivityTarget>(
+            std::clamp(static_cast<int>(value(amplab::orderSensitivityTargetId)),0,2));
+        sensitivity.tilt = value(amplab::orderSensitivityTiltId);
+        sensitivity.curvature = value(amplab::orderSensitivityCurvatureId);
+    }
+    if (dynamics.enabled || settings.detector.mode != amplab::OrderDetectorMode::legacy
+        || settings.phase.source == amplab::OrderPhaseModSource::dynamics || std::abs(settings.phase.transient) > 1.0e-6f)
     {
         dynamics.stereoLink = value(amplab::orderDynLinkId) >= 0.5f;
         dynamics.thresholdDb = value(amplab::orderDynThresholdId);

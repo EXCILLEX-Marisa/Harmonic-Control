@@ -107,9 +107,18 @@ constexpr int kSampleRate = 48000;
 constexpr int kBlockSize = 512;
 constexpr int kRenderSeconds = 2;
 constexpr std::size_t kLegacyParameterCount = 57;
-constexpr std::size_t kParameterCount = 107 + 2*amplab::harmonicOrderCount + 4
+constexpr std::size_t kRc3ParameterCount = 107 + 2*amplab::harmonicOrderCount + 4
                                      + 4*amplab::orderEqIds.size() + 5 + 13 + 5 + 4 + 7 + 3
                                      + 4*amplab::orderBranchEqIds.size() + 8 + 9 + 8 + 3;
+constexpr std::array kAddedParameterIds {
+    amplab::orderPhaseReferenceId,amplab::orderPhaseSlopeId,amplab::orderPhaseCurvatureId,amplab::orderPhaseOddEvenId,
+    amplab::orderDetectorModeId,amplab::orderDetectorPeakAttackId,amplab::orderDetectorPeakReleaseId,
+    amplab::orderSensitivityPeakId,amplab::orderSensitivityRmsId,amplab::orderSensitivityCrestId,
+    amplab::orderSensitivityReferenceId,amplab::orderSensitivityRangeId,amplab::orderSensitivityTargetId,
+    amplab::orderSensitivityTiltId,amplab::orderSensitivityCurvatureId,amplab::orderPhaseModModeId,
+    amplab::orderPhaseModSourceId,amplab::orderPhaseModDepthId,amplab::orderPhaseModTiltId,amplab::orderTransientPhaseId
+};
+constexpr auto kParameterCount = kRc3ParameterCount + kAddedParameterIds.size();
 
 // 参数清单冻结（Round151 预登记 §2：套件 HC 全量 + 全局策略，
 // 仅无 engine 选择器）。
@@ -161,6 +170,7 @@ const std::vector<juce::String> kRmsParameterIds = {
 const std::set<juce::String> kExpectedParameterIds = []
 {
     std::set<juce::String> result(kLegacyParameterIds.begin(), kLegacyParameterIds.end());
+    result.insert(kAddedParameterIds.begin(),kAddedParameterIds.end());
     result.insert(kRmsParameterIds.begin(), kRmsParameterIds.end());
     result.insert(amplab::harmonicOrdersEnable);
     result.insert(amplab::harmonicOrderAmplitudeIds.begin(), amplab::harmonicOrderAmplitudeIds.end());
@@ -328,6 +338,12 @@ void testParameterInventory(HarmonicControlAudioProcessor& processor)
         if (parameterIndex < kLegacyParameterCount)
             require(ranged->getParameterID() == kLegacyParameterIds[parameterIndex],
                     "Round151 legacy host parameter index changed: " + std::to_string(parameterIndex));
+        if (parameterIndex >= kRc3ParameterCount)
+        {
+            const auto tail = parameterIndex-kRc3ParameterCount;
+            require(tail < kAddedParameterIds.size() && ranged->getParameterID() == kAddedParameterIds[tail],
+                    "Append-only parameter order changed");
+        }
         ++parameterIndex;
         actual.insert(ranged->getParameterID());
     }

@@ -5,6 +5,7 @@
 #include "dsp/HarmonicOrderInteraction.h"
 #include "dsp/HarmonicOrderOscillator.h"
 #include "dsp/HarmonicOrderOutput.h"
+#include "dsp/HarmonicOrderPhase.h"
 #include "dsp/HarmonicOrderSaturation.h"
 #include "dsp/HarmonicOrderShaping.h"
 #include "dsp/HarmonicOrderState.h"
@@ -23,6 +24,9 @@ struct HarmonicOrdersParameters
 {
     std::array<float, harmonicOrderCount> amplitudes { 1.0f };
     std::array<float, harmonicOrderCount> phasesDegrees {};
+    OrderPhaseSettings phase;
+    OrderDetectorSettings detector;
+    OrderSensitivitySettings sensitivity;
     float inputDb = 0.0f, outputDb = 0.0f;
     float master = 1.0f, dry = 0.0f, wet = 1.0f;
     bool link = false, bypass = false;
@@ -81,6 +85,8 @@ public:
         saturation_.prepare(sampleRate*oversamplingFactor);
         peakProtection_.prepare(sampleRate);
         nonlinearState_.prepare(sampleRate);
+        sensitivity_.prepare(sampleRate);
+        phaseModulator_.prepare(sampleRate);
         interaction_.prepare(sampleRate*oversamplingFactor);
         oscillator_.prepare(sampleRate);
         quarterPump_.prepare(sampleRate);
@@ -119,6 +125,19 @@ public:
         for (auto& line : oversampledPadding_)
             line.resize(std::max(bankPaddings_[0],bankPaddings_[1]));
         latency_ = quadrature_[0].latency() + bankLatency;
+        // Measure the interpolation delay alone. getLatencyInSamples() includes
+        // decimation, which follows the nonlinear stage and its control input.
+        for (std::size_t bank = 0; bank < banks_.size(); ++bank)
+            if (banks_[bank] != nullptr)
+            {
+                const auto factor = bank == 0 ? oversamplingFactor : adaptiveFactor_;
+                controlDelays_[bank] = quadrature_[0].latency() + interpolationDelay(*banks_[bank],factor);
+            }
+        controlDelay_ = controlDelays_[0];
+        sensitivityHistory_.resize(static_cast<std::size_t>(latency_));
+        sensitivityFrames_.resize(static_cast<std::size_t>(maxBlock));
+        phaseModHistory_.resize(static_cast<std::size_t>(latency_));
+        phaseModFrames_.resize(static_cast<std::size_t>(maxBlock));
         topology_.prepare(sampleRate,maxBlock,latency_,0,oversamplingFactor,quadrature_[0].latency());
         for (auto& channel : dryHistory_)
             channel.resize(static_cast<std::size_t>(latency_));
@@ -149,6 +168,13 @@ public:
         saturation_.reset();
         peakProtection_.reset();
         nonlinearState_.reset();
+        sensitivity_.reset();
+        std::fill(sensitivityHistory_.begin(),sensitivityHistory_.end(),
+                  SensitivityFrame{HarmonicOrderSensitivity::unity(),HarmonicOrderSensitivity::unity()});
+        sensitivityTail_ = 0;
+        phaseModulator_.reset();
+        std::fill(phaseModHistory_.begin(),phaseModHistory_.end(),PhaseModFrame{PhaseMod::unity(),PhaseMod::unity()});
+        phaseModTail_ = 0;
         interaction_.reset();
         oscillator_.reset();
         quarterPump_.reset();
@@ -202,10 +228,20 @@ public:
                 anyBranchEq = true;
                 highestActiveOrder_ = std::max(highestActiveOrder_,k);
             }
-        const bool stateful = settings.dynamics.enabled || settings.memory.enabled;
-        nonlinearState_.set(settings.dynamics,settings.memory);
+        auto topologySettings = settings.topology;
+        const auto distributedMemory = settings.phase.mode != OrderPhaseModMode::uniform;
+        phaseModulator_.set(settings.phase,distributedMemory ? topologySettings.memoryPhaseDegrees : 0.0);
+        if (distributedMemory)
+            topologySettings.memoryPhaseDegrees = 0.0f;
+        const bool phaseModActive = phaseModulator_.active();
+        const bool usePhaseMod = phaseModActive || phaseModTail_ > 0;
+        nonlinearState_.set(settings.dynamics,settings.memory,settings.detector,phaseModulator_.needsOnset());
+        sensitivity_.set(settings.sensitivity,settings.detector.mode);
+        const bool sensitivityActive = sensitivity_.active();
+        const bool useSensitivity = sensitivityActive || sensitivityTail_ > 0;
+        const bool stateful = settings.dynamics.enabled || settings.memory.enabled || nonlinearState_.detectorActive();
         interaction_.set(settings.interaction);
-        topology_.set(settings.topology);
+        topology_.set(topologySettings);
         const bool coupling = topology_.hasCoupling();
         const bool feedback = topology_.usesFeedback();
         const bool routeState = topology_.isParallel() || coupling;
@@ -312,6 +348,34 @@ public:
             }
             else if (stateful)
                 nonlinearState_.process(driven,activeChannels);
+            const auto readControl = (useSensitivity || usePhaseMod)
+                ? (delayCursor_+sensitivityHistory_.size()-static_cast<std::size_t>(controlDelay_)) % sensitivityHistory_.size() : 0;
+            if (useSensitivity)
+            {
+                for (int ch = 0; ch < activeChannels; ++ch)
+                {
+                    const auto channel = static_cast<std::size_t>(ch);
+                    sensitivityHistory_[delayCursor_][channel] = sensitivityActive
+                        ? sensitivity_.process(channel,nonlinearState_.detectorReading(channel))
+                        : HarmonicOrderSensitivity::unity();
+                    sensitivityFrames_[i][channel] = sensitivityHistory_[readControl][channel];
+                }
+                sensitivityTail_ = sensitivityActive ? latency_ : std::max(0,sensitivityTail_-1);
+            }
+            if (usePhaseMod)
+            {
+                phaseModulator_.advance();
+                for (int ch = 0; ch < activeChannels; ++ch)
+                {
+                    const auto channel = static_cast<std::size_t>(ch);
+                    phaseModHistory_[delayCursor_][channel] = phaseModActive
+                        ? phaseModulator_.process(channel,nonlinearState_.memoryState(channel),
+                                                  nonlinearState_.phaseDynamicsState(channel),nonlinearState_.onsetState(channel))
+                        : PhaseMod::unity();
+                    phaseModFrames_[i][channel] = phaseModHistory_[readControl][channel];
+                }
+                phaseModTail_ = phaseModActive ? latency_ : std::max(0,phaseModTail_-1);
+            }
             for (int ch = 0; ch < activeChannels; ++ch)
             {
                 const auto channel = static_cast<std::size_t>(ch);
@@ -331,8 +395,10 @@ public:
 
         auto wide = oversampler_->processSamplesUp(packed);
         const auto firstOrder = nonlinear ? std::size_t{1} : std::size_t{0};
+        const auto wideFactor = static_cast<std::size_t>(wideFactor_);
         for (std::size_t i = 0; i < wide.getNumSamples(); ++i)
         {
+            const auto nativeIndex = i/wideFactor;
             const auto threshold = harmonicThreshold_.getNextValue();
             interaction_.advance();
             if (feedback)
@@ -345,15 +411,23 @@ public:
                 saturation_.advance();
             std::array<std::complex<Sample>, harmonicOrderCount> coefficients;
             for (std::size_t k = 0; k < harmonicOrderCount; ++k)
-                coefficients[k] = { real_[k].getNextValue(), imag_[k].getNextValue() };
+            {
+                const auto phase = phase_[k].next();
+                const auto amplitude = amplitude_[k].getNextValue();
+                if (k <= highestActiveOrder_)
+                    coefficients[k] = {static_cast<Sample>(amplitude*phase.real()),
+                                       static_cast<Sample>(amplitude*phase.imag())};
+            }
 
             for (auto ch = 0; ch < channels_; ++ch)
             {
                 const auto channel = static_cast<std::size_t>(ch);
                 const auto inPhase = wide.getChannelPointer(channel*2);
                 const auto quadrature = wide.getChannelPointer(channel*2+1);
-                const auto modifiers = coupling ? topology_.modifiers(i/static_cast<std::size_t>(wideFactor_),channel)
+                const auto modifiers = coupling ? topology_.modifiers(nativeIndex,channel)
                                                 : OrderTopologyModifiers{};
+                const auto* drive = useSensitivity && ch < activeChannels ? &sensitivityFrames_[nativeIndex][channel] : nullptr;
+                const auto* phaseMod = usePhaseMod && ch < activeChannels ? &phaseModFrames_[nativeIndex][channel] : nullptr;
                 const std::complex<Sample> rotation(static_cast<Sample>(modifiers.phaseCos),
                                                     static_cast<Sample>(modifiers.phaseSin));
                 std::complex<Sample> z(inPhase[i], quadrature[i]);
@@ -373,12 +447,16 @@ public:
                 auto order = z;
                 for (auto k = std::size_t{0}; k <= highestActiveOrder_; ++k)
                 {
-                    const auto harmonic = order*coefficients[k];
+                    auto harmonic = order*coefficients[k];
+                    if (phaseMod != nullptr)
+                        harmonic *= std::complex<Sample>((*phaseMod)[k]);
                     auto contribution = coupling && k != 0
                         ? static_cast<Sample>(modifiers.amplitude)*(harmonic*rotation).real()
                         : harmonic.real();
                     if (k != 0 && threshold > Sample{})
                         contribution *= gate;
+                    if (drive != nullptr && k != 0)
+                        contribution *= static_cast<Sample>((*drive)[k-1]);
                     if (branchEq[k])
                         contribution = static_cast<Sample>(frequency_.filter(contribution,k,channel));
                     if (shape && k == 0)
@@ -388,7 +466,7 @@ public:
                     order *= z;
                 }
                 const auto imdModulator = modulateImd && ch < activeChannels
-                    ? static_cast<double>(alignedImdActivity_.getReadPointer(ch)[i/static_cast<std::size_t>(wideFactor_)]) : 0.0;
+                    ? static_cast<double>(alignedImdActivity_.getReadPointer(ch)[nativeIndex]) : 0.0;
                 const auto interaction = interaction_.process(
                     {static_cast<double>(z.real()),static_cast<double>(z.imag())},channel,imdModulator);
                 if (interaction != 0.0)
@@ -399,7 +477,7 @@ public:
                     if (feedback)
                         sum = static_cast<Sample>(topology_.processFeedback(sum,channel));
                     if (saturation)
-                        sum = static_cast<Sample>(saturation_.process(sum));
+                        sum = static_cast<Sample>(saturation_.process(sum,drive != nullptr ? drive->back() : 1.0));
                     const auto clipped = static_cast<Sample>(shaping_.clip(sum,modifiers.curvature));
                     sum = terminal ? clipped - sum : clipped;
                 }
@@ -408,7 +486,7 @@ public:
                     if (feedback)
                         sum = static_cast<Sample>(topology_.processFeedback(sum,channel));
                     if (saturation && !nonlinear && !terminal)
-                        sum = static_cast<Sample>(saturation_.process(sum));
+                        sum = static_cast<Sample>(saturation_.process(sum,drive != nullptr ? drive->back() : 1.0));
                 }
                 if (bankPadding_ != 0)
                     std::swap(sum,oversampledPadding_[channel][paddingCursor_]);
@@ -478,6 +556,34 @@ public:
 
 private:
     using Ramp = juce::SmoothedValue<Sample>;
+    using SensitivityFrame = std::array<HarmonicOrderSensitivity::Gains,2>;
+    using PhaseMod = HarmonicPhaseModulator<harmonicOrderCount>;
+    using PhaseModFrame = std::array<PhaseMod::Rotations,2>;
+
+    static int interpolationDelay(juce::dsp::Oversampling<Sample>& bank,int factor)
+    {
+        juce::AudioBuffer<Sample> impulse(1,1);
+        impulse.setSample(0,0,Sample{1});
+        // The impulse response may span more than the maximum host block.
+        // Stream one sample at a time through the already prepared bank.
+        int peakIndex = 0;
+        Sample peak {};
+        const auto length = static_cast<int>(std::ceil(bank.getLatencyInSamples()))*2+1;
+        for (int i = 0; i < length; ++i)
+        {
+            const auto wide = bank.processSamplesUp(juce::dsp::AudioBlock<const Sample>(impulse));
+            const auto* samples = wide.getChannelPointer(0);
+            for (int j = 0; j < factor; ++j)
+                if (std::abs(samples[j]) > peak)
+                {
+                    peak = std::abs(samples[j]);
+                    peakIndex = i*factor+j;
+                }
+            impulse.setSample(0,0,Sample{});
+        }
+        bank.reset();
+        return (peakIndex+factor/2)/factor;
+    }
 
     static int bankTicks(const juce::dsp::Oversampling<Sample>& bank, int factor) noexcept
     {
@@ -496,6 +602,7 @@ private:
         oversampler_ = next;
         oversampler_->reset();
         wideFactor_ = effectiveOversampling(adaptive);
+        controlDelay_ = controlDelays_[index];
         bankPadding_ = bankPaddings_[index];
         paddingCursor_ = 0;
         for (auto& line : oversampledPadding_)
@@ -506,10 +613,10 @@ private:
         saturation_.prepare(wideRate);
         interaction_.prepare(wideRate);
         topology_.setWideRate(wideRate);
-        for (auto& coefficient : real_)
+        for (auto& coefficient : amplitude_)
             coefficient.reset(wideRate,0.010);
-        for (auto& coefficient : imag_)
-            coefficient.reset(wideRate,0.010);
+        for (auto& phase : phase_)
+            phase.setRate(wideRate);
         harmonicThreshold_.reset(wideRate,0.010);
     }
 
@@ -555,14 +662,18 @@ private:
 
         highestActiveOrder_ = 0;
         const auto master = finiteRange(p.master,0.0f,1.0f,1.0f);
+        const auto h1 = finiteRange(p.phasesDegrees[0],-180.0f,180.0f,0.0f);
         for (std::size_t k = 0; k < harmonicOrderCount; ++k)
         {
             const auto amplitude = finiteRange(p.amplitudes[k],0.0f,1.0f,k==0 ? 1.0f : 0.0f)*master;
-            const auto phase = juce::degreesToRadians(static_cast<double>(
-                finiteRange(p.phasesDegrees[k],-180.0f,180.0f,0.0f)));
-            target(real_[k],rate_*wideFactor_,static_cast<Sample>(amplitude*std::cos(phase)));
-            target(imag_[k],rate_*wideFactor_,static_cast<Sample>(amplitude*std::sin(phase)));
-            if (amplitude > 0 || real_[k].isSmoothing() || imag_[k].isSmoothing())
+            const auto trim = finiteRange(p.phasesDegrees[k],-180.0f,180.0f,0.0f);
+            const auto phase = harmonicPhaseDegrees(k,h1,trim,p.phase);
+            const auto wideRate = rate_*wideFactor_;
+            if (!initialized_)
+                phase_[k].setRate(wideRate);
+            phase_[k].setTarget(juce::degreesToRadians(phase),!initialized_);
+            target(amplitude_[k],wideRate,amplitude);
+            if (amplitude > 0 || amplitude_[k].isSmoothing())
                 highestActiveOrder_ = k;
         }
         initialized_ = true;
@@ -574,6 +685,8 @@ private:
     HarmonicOrderSaturation saturation_;
     HarmonicOrderOutput<Sample> peakProtection_;
     HarmonicOrderState nonlinearState_;
+    HarmonicOrderSensitivity sensitivity_;
+    PhaseMod phaseModulator_;
     HarmonicOrderInteraction interaction_;
     HarmonicOrderOscillator oscillator_, quarterPump_, quarterOscillator_;
     std::array<HarmonicOrderOscillator,3> eighthOscillators_;
@@ -581,16 +694,21 @@ private:
     HarmonicOrderTopology topology_;
     std::array<std::vector<Sample>,2> dryHistory_, oscillatorHistory_, gainHistory_;
     std::array<std::vector<Sample>,2> oversampledPadding_;
+    std::vector<SensitivityFrame> sensitivityHistory_, sensitivityFrames_;
+    std::vector<PhaseModFrame> phaseModHistory_, phaseModFrames_;
     juce::AudioBuffer<Sample> baseband_, alignedDry_, alignedAuxiliary_, alignedImdActivity_;
     std::array<std::unique_ptr<juce::dsp::Oversampling<Sample>>,2> banks_;
     juce::dsp::Oversampling<Sample>* oversampler_ = nullptr;
-    std::array<Ramp,harmonicOrderCount> real_, imag_;
+    std::array<Ramp,harmonicOrderCount> amplitude_;
+    std::array<HarmonicPhaseRamp,harmonicOrderCount> phase_;
     Ramp input_, dry_, wet_, output_;
     Ramp oscillatorResonance_, oscillatorDepth_, oscillatorMix_, quarterMix_, thirdMix_, eighthMix_;
     Ramp memoryToOscillator_, oscillatorToInteraction_, harmonicThreshold_;
     double rate_ = 48000.0;
     int channels_ = 0, latency_ = 0, wideFactor_ = oversamplingFactor, adaptiveFactor_ = oversamplingFactor;
     std::array<std::size_t,2> bankPaddings_ {};
+    std::array<int,2> controlDelays_ {};
+    int controlDelay_ = 0, sensitivityTail_ = 0, phaseModTail_ = 0;
     std::size_t delayCursor_ = 0, highestActiveOrder_ = 0;
     std::size_t bankPadding_ = 0, paddingCursor_ = 0;
     bool initialized_ = false, oscillatorRunning_ = false, quarterRunning_ = false, thirdRunning_ = false, eighthRunning_ = false;

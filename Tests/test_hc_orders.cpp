@@ -1,6 +1,7 @@
 #include "harmonic_product/HarmonicControlProcessor.h"
 #include "harmonic_product/Presets.h"
 #include "harmonic_product/ui/HarmonicLabPanel.h"
+#include "hc_phase_reference.h"
 
 #include <chrono>
 #include <iostream>
@@ -201,6 +202,348 @@ void testPhaseWrap()
     }
 }
 
+void testPhaseReference()
+{
+    constexpr auto radians = amplab::orderPi/180.0;
+    for (auto rate : {44100.0,48000.0,96000.0,192000.0})
+        for (const auto& arc : hcPhaseReference::arcs)
+        {
+            amplab::HarmonicPhaseRamp ramp;
+            const auto length = static_cast<int>(rate*0.010);
+            ramp.setRate(rate);
+            ramp.setTarget(arc.start*radians,true);
+            const auto first = ramp.next();
+            ramp.setTarget(arc.end*radians,false);
+            for (int n = 1; n <= length; ++n)
+            {
+                const auto value = ramp.next();
+                require(std::abs(std::abs(value)-1.0) < 2.0e-12,"Phase slew changed magnitude");
+                if (rate != 48000.0)
+                    continue;
+                const std::array positions {0,1,120,240,360,480};
+                for (std::size_t i = 0; i < positions.size(); ++i)
+                    if (n == positions[i])
+                        require(std::abs(value-std::complex<double>(arc.xy[2*i],arc.xy[2*i+1])) < 1.0e-12,
+                                "Phase slew disagrees with the Python arc");
+            }
+            require(std::abs(first-std::complex<double>(arc.xy[0],arc.xy[1])) < 1.0e-12,"Wrong initial phase");
+        }
+
+    constexpr int rate = 48000, block = 240, period = 48;
+    std::vector<double> shifted(12000), input(shifted.size());
+    const auto omega = 2.0*amplab::orderPi/period;
+    for (std::size_t i = 0; i < input.size(); ++i)
+    {
+        input[i] = 0.90*std::cos(omega*i);
+        shifted[i] = 0.90*std::cos(omega*i+0.37);
+    }
+    const auto measure = [omega](const auto& render, int delay, std::size_t order)
+    {
+        std::complex<double> coefficient {};
+        for (int i = 7200; i < 12000; ++i)
+            coefficient += render[static_cast<std::size_t>(i)]*std::polar(1.0,-omega*order*(i-delay));
+        return coefficient*(2.0/4800.0);
+    };
+
+    auto dsp = processor<double>(1);
+    set(*dsp,amplab::orderPhaseReferenceId,1.0f);
+    set(*dsp,amplab::orderPhaseSlopeId,23.0f);
+    set(*dsp,amplab::orderPhaseCurvatureId,-2.5f);
+    set(*dsp,amplab::orderPhaseOddEvenId,40.0f);
+    for (std::size_t k = 0; k < amplab::harmonicOrderCount; ++k)
+    {
+        set(*dsp,amplab::harmonicOrderAmplitudeIds[k],0.17f);
+        set(*dsp,amplab::harmonicOrderPhaseIds[k],k == 0 ? 33.0f : static_cast<float>(k)*7.0f-30.0f);
+    }
+    dsp->prepareToPlay(rate,block);
+    const auto delay = dsp->getLatencySamples();
+    const auto relative = run(*dsp,1,input,block,false);
+    dsp->releaseResources();
+    dsp->prepareToPlay(rate,block);
+    const auto displaced = run(*dsp,1,shifted,block,true);
+
+    set(*dsp,amplab::orderPhaseReferenceId,0.0f);
+    for (std::size_t k = 0; k < amplab::harmonicOrderCount; ++k)
+        set(*dsp,amplab::harmonicOrderPhaseIds[k],static_cast<float>(hcPhaseReference::distribution[k]));
+    dsp->releaseResources();
+    dsp->prepareToPlay(rate,block);
+    const auto absolute = run(*dsp,1,input,block,false);
+    for (std::size_t k = 1; k <= amplab::harmonicOrderCount; ++k)
+    {
+        const auto a = measure(relative,delay,k);
+        const auto b = measure(displaced,delay,k);
+        const auto expected = hcPhaseReference::distribution[k-1]*radians;
+        require(std::abs(std::arg(a*std::polar(1.0,-expected))) < 0.02,"Order phase differs from Python reference");
+        require(std::abs(a-measure(absolute,delay,k)) < 2.0e-6,"Absolute and equivalent relative settings render differently");
+        const auto timeOrigin = std::arg(measure(displaced,delay,1)/measure(relative,delay,1));
+        require(std::abs(std::arg(b/a*std::polar(1.0,-timeOrigin*k))) < 0.002,"Relative phase depended on time origin");
+    }
+}
+
+void testPeakRmsAndSensitivity()
+{
+    using namespace amplab;
+    HarmonicOrderState state;
+    state.prepare(48000.0);
+    OrderDetectorSettings detector;
+    detector.mode = OrderDetectorMode::hybrid;
+    state.set({}, {}, detector);
+    for (const auto& segment : hcPhaseReference::envelopes)
+    {
+        for (int i = 0; i < segment.samples; ++i)
+        {
+            std::array<double,2> frame {segment.input,0.0};
+            state.process(frame,1);
+        }
+        const auto reading = state.detectorReading(0);
+        require(std::abs(reading.peak-segment.peak) < 1.0e-12,"Peak envelope disagrees with Python");
+        require(std::abs(reading.rmsPower-segment.power) < 1.0e-12,"Energy envelope disagrees with Python");
+    }
+
+    OrderDynamicsSettings dynamics;
+    dynamics.attackMs = dynamics.releaseMs = 80.0f;
+    detector.peakAttackMs = 0.02f;
+    detector.peakReleaseMs = 1000.0f;
+    const auto measure = [&](const std::array<double,48>& signal, double scale = 1.0)
+    {
+        state.reset();
+        state.set(dynamics,{},detector);
+        for (std::size_t i = 0; i < 48000; ++i)
+        {
+            std::array<double,2> frame {scale*signal[i%signal.size()],0.0};
+            state.process(frame,1);
+        }
+        return state.detectorReading(0);
+    };
+    std::array<std::array<double,48>,6> signals {};
+    for (std::size_t i = 0; i < signals[0].size(); ++i)
+    {
+        const auto phase = 2.0*orderPi*i/48.0;
+        signals[0][i] = std::cos(phase);
+        signals[1][i] = i < 24 ? 1.0 : -1.0;
+        signals[2][i] = 1.0-std::abs(static_cast<double>(i)/12.0-2.0);
+        signals[3][i] = i == 47 ? 1.0 : 0.0;
+        signals[4][i] = i < 12 ? std::cos(phase) : 0.0;
+        signals[5][i] = (std::cos(phase) + std::cos(3.0*phase) + std::cos(7.0*phase))/3.0;
+    }
+    for (const auto& signal : signals)
+    {
+        double power = 0.0;
+        for (auto x : signal)
+            power += x*x/signal.size();
+        const auto samePeak = measure(signal);
+        const auto expected = 10.0*std::log10(power);
+        require(std::abs(samePeak.peakDb()) < 0.05,"Equal-peak signal missed its peak");
+        require(std::abs(samePeak.rmsDb()-expected) < 0.06,"RMS detector failed waveform calibration");
+        require(std::abs((samePeak.peakDb()-samePeak.rmsDb())+expected) < 0.10,"Wrong crest factor");
+        const auto sameRms = measure(signal,0.1/std::sqrt(power));
+        require(std::abs(sameRms.rmsDb()+20.0) < 0.06,"Equal-RMS comparison changed RMS reading");
+        require(std::abs(sameRms.peakDb()+20.0+expected) < 0.06,"Equal-RMS comparison missed peak change");
+    }
+
+    HarmonicOrderSensitivity response;
+    response.prepare(48000.0);
+    OrderSensitivitySettings settings;
+    settings.target = OrderSensitivityTarget::both;
+    settings.peak = settings.rms = 0.5f;
+    settings.rangeDb = 12.0f;
+    const auto gain = [&](OrderDetectorReading reading, OrderDetectorMode mode)
+    {
+        response.reset();
+        response.set(settings,mode);
+        auto out = HarmonicOrderSensitivity::unity();
+        for (int i = 0; i < 24000; ++i)
+            out = response.process(0,reading);
+        return out;
+    };
+    const OrderDetectorReading low {0.2,0.01}, raisedPeak {0.4,0.01}, raisedRms {0.2,0.04};
+    require(gain(low,OrderDetectorMode::peak) == gain(raisedRms,OrderDetectorMode::peak),"Peak-only listened to RMS");
+    require(gain(low,OrderDetectorMode::rms) == gain(raisedPeak,OrderDetectorMode::rms),"RMS-only listened to peak");
+    const auto base = gain(low,OrderDetectorMode::hybrid);
+    require(gain(raisedPeak,OrderDetectorMode::hybrid).front() > base.front()
+            && gain(raisedRms,OrderDetectorMode::hybrid).front() > base.front(),"Hybrid did not follow both detectors");
+    require(gain({16.0,256.0},OrderDetectorMode::hybrid).back() <= std::pow(10.0,12.0/20.0)+1.0e-12,
+            "Sensitivity exceeded configured range");
+    require(gain(raisedPeak,OrderDetectorMode::legacy) == HarmonicOrderSensitivity::unity(),"Legacy sensitivity was active");
+    settings.crest = 0.5f;
+    settings.peak = settings.rms = 0.0f;
+    require(gain(raisedPeak,OrderDetectorMode::hybrid).front() > gain(low,OrderDetectorMode::hybrid).front(),
+            "Crest-only sensitivity did not follow crest");
+    settings.tilt = 0.75f;
+    settings.curvature = 0.25f;
+    const auto tilted = gain(raisedPeak,OrderDetectorMode::hybrid);
+    require(tilted[8] > tilted[0],"Positive sensitivity tilt did not emphasize high orders");
+
+    state.reset();
+    for (bool linked : {false,true})
+    {
+        dynamics.stereoLink = linked;
+        state.set(dynamics,{},detector);
+        for (int i = 0; i < 24000; ++i)
+        {
+            std::array frame {0.4,0.2};
+            state.process(frame,2);
+        }
+        const auto left = state.detectorReading(0);
+        const auto right = state.detectorReading(1);
+        require(linked ? std::abs(left.rmsDb()-right.rmsDb()) < 0.01 : left.peakDb()-right.peakDb() > 5.9,
+                "Detector stereo link produced the wrong reading");
+    }
+
+    // Changing the detector is independent of the four magnetic histories.
+    for (auto model : {OrderMemoryModel::play,OrderMemoryModel::stop,OrderMemoryModel::preisach,OrderMemoryModel::jilesAtherton})
+    {
+        HarmonicOrderState control;
+        control.prepare(48000.0);
+        state.reset();
+        OrderMemorySettings memory;
+        memory.enabled = true;
+        memory.amount = 0.7f;
+        memory.model = model;
+        control.set({},memory);
+        for (int i = 0; i < 4096; ++i)
+        {
+            if (i % 1024 == 0)
+            {
+                detector.mode = static_cast<OrderDetectorMode>(i/1024);
+                state.set({},memory,detector);
+            }
+            const auto x = 0.8*std::cos(2.0*orderPi*149.0*i/48000.0);
+            std::array<double,2> switched {x,0.0}, legacy {x,0.0};
+            state.process(switched,1);
+            control.process(legacy,1);
+            require(switched == legacy && state.memoryState(0) == control.memoryState(0),
+                    "Detector mode switch changed magnetic history with neutral routing");
+        }
+    }
+}
+
+void testDynamicPhase()
+{
+    using namespace amplab;
+    HarmonicPhaseModulator<harmonicOrderCount> modulator;
+    modulator.prepare(48000.0);
+    OrderPhaseSettings settings;
+    settings.source = OrderPhaseModSource::memory;
+    settings.depth = 30.0f;
+    settings.tilt = 0.75f;
+    for (const auto mode : {OrderPhaseModMode::uniform,OrderPhaseModMode::coherent,OrderPhaseModMode::weighted})
+    {
+        settings.mode = mode;
+        modulator.reset();
+        modulator.set(settings,0.0);
+        auto previous = modulator.unity();
+        for (int i = 0; i < 12000; ++i)
+        {
+            modulator.advance();
+            const auto current = modulator.process(0,0.8,0.0,0.0);
+            require(modulator.process(1,0.0,0.0,0.0) == modulator.unity(),"Phase leaked between channels");
+            for (std::size_t k = 0; k < current.size(); ++k)
+                require(std::abs(current[k]-previous[k]) < 0.010 && std::abs(std::abs(current[k])-1.0) < 1.0e-12,
+                        "Modulating phase introduced a jump or amplitude change");
+            previous = current;
+        }
+        for (std::size_t k = 0; k < previous.size(); ++k)
+        {
+            const auto weight = mode == OrderPhaseModMode::uniform ? (k == 0 ? 0.0 : 1.0)
+                              : mode == OrderPhaseModMode::coherent ? static_cast<double>(k+1) : 1.0+0.75*k/9.0;
+            require(std::abs(previous[k]-std::polar(1.0,24.0*(orderPi/180.0)*weight)) < 1.0e-8,
+                    "Dynamic phase used the wrong order distribution");
+            if (mode == OrderPhaseModMode::coherent)
+                require(std::abs(previous[k]-std::pow(previous[0],k+1)) < 1.0e-12,
+                        "Coherent modulation changed the relationship to H1");
+        }
+    }
+    settings.source = OrderPhaseModSource::dynamics;
+    settings.depth = 10.0f;
+    settings.transient = 20.0f;
+    modulator.set(settings,0.0);
+    auto current = modulator.unity();
+    for (int i = 0; i < 12000; ++i)
+    {
+        modulator.advance();
+        current = modulator.process(0,0.9,0.5,0.4);
+    }
+    require(std::abs(std::arg(current.front())-13.0*(orderPi/180.0)) < 1.0e-8,
+            "Dynamics and transient phase edges did not combine");
+}
+
+void testSensitivityProduct()
+{
+    using namespace amplab;
+    constexpr int rate = 48000, block = 240;
+    constexpr auto omega = 2.0*orderPi/48.0;
+    auto dsp = processor<double>(1);
+    set(*dsp,harmonicOrderAmplitudeIds[0],0.0f);
+    set(*dsp,harmonicOrderAmplitudeIds[1],0.1f);
+    set(*dsp,harmonicOrderAmplitudeIds[9],0.1f);
+    set(*dsp,orderDetectorModeId,1.0f);
+    set(*dsp,orderSensitivityReferenceId,0.0f);
+    set(*dsp,orderSensitivityRangeId,18.0f);
+    set(*dsp,orderSensitivityPeakId,1.0f);
+    set(*dsp,orderSensitivityTiltId,0.75f);
+    std::vector<double> input(19200);
+    const auto render = [&](double inputAmplitude, bool variable)
+    {
+        for (std::size_t i = 0; i < input.size(); ++i)
+            input[i] = inputAmplitude*std::cos(omega*i);
+        dsp->releaseResources();
+        dsp->prepareToPlay(rate,block);
+        return run(*dsp,1,input,block,variable);
+    };
+    const auto tone = [&](const auto& output, int order)
+    {
+        double real = 0.0, imaginary = 0.0;
+        for (std::size_t i = 14400; i < output.size(); ++i)
+        {
+            real += output[i]*std::cos(order*omega*i);
+            imaginary += output[i]*std::sin(order*omega*i);
+        }
+        return std::hypot(real,imaginary)*(2.0/4800.0);
+    };
+    const auto quiet = render(1.15,false);
+    const auto loud = render(1.8,true);
+    const auto growth2 = tone(loud,2)/tone(quiet,2);
+    const auto growth10 = tone(loud,10)/tone(quiet,10);
+    require(growth2 > 1.35 && growth10 > growth2*1.20,"Unit-circle protection flattened dynamic harmonic drive");
+    const auto fixed = render(1.8,false);
+    require(fixed == loud,"Sensitivity changed with block partition");
+
+    set(*dsp,orderSensitivityTargetId,1.0f);
+    const auto offSaturation = render(1.8,false);
+    set(*dsp,orderDetectorModeId,0.0f);
+    require(offSaturation == render(1.8,true),"Saturation-only drive leaked with saturation off");
+    set(*dsp,orderSaturationTypeId,1.0f);
+    const auto noSensitivity = render(1.8,false);
+    set(*dsp,orderDetectorModeId,1.0f);
+    const auto saturation = render(1.8,true);
+    require(tone(saturation,2) > 1.3*tone(noSensitivity,2),"Saturation target did not change its work point");
+    set(*dsp,"bypass",1.0f);
+    const auto bypass = render(1.8,true);
+    const auto delay = static_cast<std::size_t>(dsp->getLatencySamples());
+    require(std::equal(bypass.begin()+delay,bypass.end(),input.begin()),"Sensitivity affected latency-aligned bypass");
+
+    set(*dsp,orderPhaseReferenceId,1.0f);
+    set(*dsp,orderPhaseSlopeId,18.0f);
+    set(*dsp,orderPhaseModSourceId,2.0f);
+    set(*dsp,orderPhaseModDepthId,28.0f);
+    set(*dsp,orderSensitivityCrestId,0.25f);
+    juce::MemoryBlock saved;
+    dsp->getStateInformation(saved);
+    const auto restored = processor<double>(1);
+    restored->setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+    for (const auto* id : {orderPhaseReferenceId,orderPhaseSlopeId,orderPhaseModSourceId,orderPhaseModDepthId,
+                           orderDetectorModeId,orderSensitivityPeakId,orderSensitivityCrestId,orderSensitivityTiltId})
+        require(restored->parameters.getRawParameterValue(id)->load() == dsp->parameters.getRawParameterValue(id)->load(),
+                "New phase or sensitivity settings did not survive a host state roundtrip");
+
+    const auto oldState = juce::ValueTree(dsp->parameters.state.getType());
+    dsp->restoreParameterState(oldState);
+    require(dsp->parameters.getRawParameterValue(orderDetectorModeId)->load() == 0.0f
+            && std::abs(dsp->parameters.getRawParameterValue(orderSensitivityPeakId)->load()) < 1.0e-7f,
+            "Older state retained detector settings from the preceding state");
+}
+
 void testShapingReference()
 {
     amplab::HarmonicOrderShaping filter;
@@ -327,8 +670,23 @@ void testCombined(double rate, int channels)
 {
     constexpr int block = 256;
     auto dsp = processor<Sample>(channels);
-    set(*dsp,amplab::harmonicOrderAmplitudeIds[1],0.4f);
-    set(*dsp,amplab::harmonicOrderAmplitudeIds[9],0.2f);
+    for (std::size_t k = 0; k < amplab::harmonicOrderCount; ++k)
+        set(*dsp,amplab::harmonicOrderAmplitudeIds[k],0.22f);
+    set(*dsp,amplab::orderPhaseReferenceId,1.0f);
+    set(*dsp,amplab::orderPhaseSlopeId,11.0f);
+    set(*dsp,amplab::orderPhaseModModeId,2.0f);
+    set(*dsp,amplab::orderPhaseModSourceId,1.0f);
+    set(*dsp,amplab::orderPhaseModDepthId,22.0f);
+    set(*dsp,amplab::orderPhaseModTiltId,0.8f);
+    set(*dsp,amplab::orderTransientPhaseId,18.0f);
+    set(*dsp,amplab::orderDetectorModeId,3.0f);
+    set(*dsp,amplab::orderSensitivityTargetId,2.0f);
+    set(*dsp,amplab::orderSensitivityPeakId,0.6f);
+    set(*dsp,amplab::orderSensitivityRmsId,0.5f);
+    set(*dsp,amplab::orderSensitivityCrestId,0.4f);
+    set(*dsp,amplab::orderSensitivityTiltId,0.6f);
+    set(*dsp,amplab::orderSensitivityCurvatureId,0.2f);
+    set(*dsp,amplab::orderSaturationTypeId,1.0f);
     set(*dsp,amplab::orderShapingEnableId,1.0f);
     set(*dsp,amplab::orderShapingClipId,1.0f);
     set(*dsp,amplab::orderShapingPositiveId,0.54f);
@@ -375,12 +733,16 @@ void testCombined(double rate, int channels)
     set(*dsp,amplab::orderTopologyModeId,2.0f);
     dsp->releaseResources();
     dsp->prepareToPlay(rate,block);
-    const auto reset = run(*dsp,channels,input,block,true);
-    require(first == reset,"Combined modes kept state after release and prepare");
-    std::cout << "Combined " << rate << " " << channels << "ch "
+    Bench fixedTiming;
+    const auto reset = run(*dsp,channels,input,block,false,&fixedTiming);
+    require(first == reset,"Combined phase and sensitivity changed after reset or with block partition");
+    set(*dsp,amplab::orderQualityId,1.0f);
+    (void)run(*dsp,channels,input,block,true);
+    require(dsp->getLatencySamples() == delay,"Changing oversampling changed PDC");
+    std::cout << "Combined phase and sensitivity " << rate << " " << channels << "ch "
               << (std::is_same_v<Sample,double> ? "double" : "float")
-              << " processing seconds per second " << timing.elapsed/duration
-              << " maximum block ms " << 1000*timing.maximum << '\n';
+              << " variable_rtf=" << timing.elapsed/duration << " variable_max_ms=" << 1000*timing.maximum
+              << " fixed_rtf=" << fixedTiming.elapsed/duration << " fixed_max_ms=" << 1000*fixedTiming.maximum << '\n';
 }
 
 void testLabLayout()
@@ -446,6 +808,10 @@ int main(int argc, char* argv[])
     try
     {
         testPhaseWrap();
+        testPhaseReference();
+        testPeakRmsAndSensitivity();
+        testDynamicPhase();
+        testSensitivityProduct();
         testShapingReference();
         testDynamicMemory();
         testLabLayout();

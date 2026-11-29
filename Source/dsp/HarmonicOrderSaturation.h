@@ -73,9 +73,9 @@ public:
             wet_[i] += slew_*(targetWet_[i]-wet_[i]);
     }
 
-    double process(double input) const noexcept
+    double process(double input, double driveMultiplier = 1.0) const noexcept
     {
-        const auto x = input*live_[0];
+        const auto x = input*live_[0]*driveMultiplier;
         const auto u = std::clamp(x,-1.0,1.0);
         double output = input;
         if (wet_[0] != 0.0)

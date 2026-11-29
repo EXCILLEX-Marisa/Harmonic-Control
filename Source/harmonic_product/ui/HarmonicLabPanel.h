@@ -69,7 +69,10 @@ public:
             || id == amplab::orderShapingEnableId || id.startsWith("hc_orders_pre")
             || id.startsWith("hc_orders_frequency_drive") || id.startsWith("hc_orders_frequency_broadband"))
             return SignalModule::input;
-        if (id.startsWith("hc_order_") || id == amplab::harmonicOrdersMaster || id == amplab::orderHarmonicThresholdId)
+        if (id == amplab::orderPhaseModSourceId || id == amplab::orderTransientPhaseId)
+            return SignalModule::topology;
+        if (id.startsWith("hc_order_") || id.startsWith("hc_orders_phase_") || id.startsWith("hc_orders_sensitivity_")
+            || id == amplab::harmonicOrdersMaster || id == amplab::orderHarmonicThresholdId)
             return SignalModule::harmonics;
         if (id.startsWith("hc_orders_sat_") || id.startsWith("hc_orders_clip"))
             return SignalModule::saturation;
@@ -225,6 +228,10 @@ private:
     {
         if (module == SignalModule::harmonics)
         {
+            if (id.startsWith("hc_orders_phase_"))
+                return "Phase relationships";
+            if (id.startsWith("hc_orders_sensitivity_"))
+                return "Order sensitivity";
             if (!id.startsWith("hc_order_"))
                 return "Harmonic bank";
             return id.fromFirstOccurrenceOf("hc_order_",false,false).upToFirstOccurrenceOf("_",false,false).toUpperCase();
@@ -252,6 +259,8 @@ private:
                 return "Routing and feedback";
             return "State connections";
         }
+        if (module == SignalModule::dynamics && id.startsWith("hc_orders_detector_"))
+            return "Detector and input sensitivity";
         return signalModules[static_cast<std::size_t>(module)].title;
     }
 
