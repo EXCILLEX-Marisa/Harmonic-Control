@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="HC Orders - H10 Probe" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h1_amp" value="0" />
+    <PARAM id="hc_order_h10_amp" value="0.7" />
+    <PARAM id="hc_order_h10_phase" value="71" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

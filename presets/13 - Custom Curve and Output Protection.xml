@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="13 - Custom Curve and Output Protection" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.23" />
+    <PARAM id="hc_order_h3_amp" value="0.14" />
+    <PARAM id="hc_orders_sat_type" value="5" />
+    <PARAM id="hc_orders_sat_positive" value="0.72" />
+    <PARAM id="hc_orders_sat_negative" value="0.37" />
+    <PARAM id="hc_orders_sat_drive" value="2.8" />
+    <PARAM id="hc_orders_sat_mix" value="0.73" />
+    <PARAM id="hc_orders_peak_enable" value="1" />
+    <PARAM id="hc_orders_peak_ceiling" value="-1.0" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

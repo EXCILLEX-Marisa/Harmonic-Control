@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="09 - Parallel State Coupling" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.33" />
+    <PARAM id="hc_order_h3_amp" value="0.52" />
+    <PARAM id="hc_orders_shaping" value="1" />
+    <PARAM id="hc_orders_clip" value="1" />
+    <PARAM id="hc_orders_clip_positive" value="0.6" />
+    <PARAM id="hc_orders_clip_negative" value="0.6" />
+    <PARAM id="hc_orders_dynamics" value="1" />
+    <PARAM id="hc_orders_dynamics_sag" value="0.38" />
+    <PARAM id="hc_orders_memory" value="1" />
+    <PARAM id="hc_orders_memory_amount" value="0.28" />
+    <PARAM id="hc_orders_memory_width" value="1.12" />
+    <PARAM id="hc_orders_topology" value="1" />
+    <PARAM id="hc_orders_topology_parallel" value="0.3" />
+    <PARAM id="hc_orders_topology_sag_to_curvature" value="0.7" />
+    <PARAM id="hc_orders_topology_memory_to_amp" value="0.44" />
+    <PARAM id="hc_orders_topology_memory_to_phase" value="28" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

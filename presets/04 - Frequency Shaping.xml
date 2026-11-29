@@ -1,0 +1,29 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="04 - Frequency Shaping" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.3" />
+    <PARAM id="hc_order_h3_amp" value="0.2" />
+    <PARAM id="hc_orders_shaping" value="1" />
+    <PARAM id="hc_orders_deemphasis" value="1" />
+    <PARAM id="hc_orders_clip" value="1" />
+    <PARAM id="hc_orders_clip_positive" value="0.58" />
+    <PARAM id="hc_orders_clip_negative" value="0.71" />
+    <PARAM id="hc_orders_pre1_type" value="2" />
+    <PARAM id="hc_orders_pre1_hz" value="120" />
+    <PARAM id="hc_orders_pre1_db" value="4" />
+    <PARAM id="hc_orders_pre2_type" value="1" />
+    <PARAM id="hc_orders_pre2_hz" value="400" />
+    <PARAM id="hc_orders_pre2_db" value="-5" />
+    <PARAM id="hc_orders_pre3_type" value="1" />
+    <PARAM id="hc_orders_pre3_hz" value="2300" />
+    <PARAM id="hc_orders_pre3_db" value="2" />
+    <PARAM id="hc_orders_pre4_type" value="3" />
+    <PARAM id="hc_orders_pre4_hz" value="7500" />
+    <PARAM id="hc_orders_pre4_db" value="-3" />
+    <PARAM id="hc_orders_post_type" value="1" />
+    <PARAM id="hc_orders_post_hz" value="3300" />
+    <PARAM id="hc_orders_post_db" value="-3" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

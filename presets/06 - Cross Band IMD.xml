@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="06 - Cross Band IMD" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_orders_interaction" value="1" />
+    <PARAM id="hc_orders_interaction_split" value="1200" />
+    <PARAM id="hc_orders_interaction_sum" value="0.8" />
+    <PARAM id="hc_orders_interaction_difference" value="0.6" />
+    <PARAM id="hc_orders_interaction_cubic" value="0.45" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

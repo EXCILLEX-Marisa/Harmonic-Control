@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="HC Orders - Dry Blend" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h1_amp" value="0.75" />
+    <PARAM id="hc_order_h2_amp" value="0.25" />
+    <PARAM id="hc_order_h2_phase" value="-45" />
+    <PARAM id="hc_order_h3_amp" value="0.3" />
+    <PARAM id="hc_order_h3_phase" value="70" />
+    <PARAM id="hc_orders_dry" value="0.4" />
+    <PARAM id="hc_orders_wet" value="0.6" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

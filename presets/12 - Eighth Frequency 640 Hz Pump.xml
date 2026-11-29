@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="12 - Eighth Frequency 640 Hz Pump" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h1_amp" value="0" />
+    <PARAM id="hc_orders_oscillator_extended" value="1" />
+    <PARAM id="hc_orders_oscillator_hz" value="80" />
+    <PARAM id="hc_orders_oscillator_depth" value="0.35" />
+    <PARAM id="hc_orders_oscillator_mix" value="0.6" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

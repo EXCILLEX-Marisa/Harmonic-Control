@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="05 - Dynamics and Memory" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.3" />
+    <PARAM id="hc_order_h3_amp" value="0.3" />
+    <PARAM id="hc_orders_dynamics" value="1" />
+    <PARAM id="hc_orders_dynamics_sag" value="0.52" />
+    <PARAM id="hc_orders_dynamics_bias" value="0.28" />
+    <PARAM id="hc_orders_memory" value="1" />
+    <PARAM id="hc_orders_memory_amount" value="0.45" />
+    <PARAM id="hc_orders_memory_rate" value="8" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

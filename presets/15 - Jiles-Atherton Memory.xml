@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="15 - Jiles-Atherton Memory" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h3_amp" value="0.12" />
+    <PARAM id="hc_orders_memory" value="1" />
+    <PARAM id="hc_orders_memory_amount" value="0.44" />
+    <PARAM id="hc_orders_memory_model" value="3" />
+    <PARAM id="hc_orders_memory_coercivity" value="0.87" />
+    <PARAM id="hc_orders_memory_rate" value="5.0" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

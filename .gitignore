@@ -1,0 +1,8 @@
+/build*/
+/out/
+/Testing/
+/.vs/
+__pycache__/
+*.user
+*.wav
+*.zip

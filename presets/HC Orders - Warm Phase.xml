@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="HC Orders - Warm Phase" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="input_db" value="3.0" />
+    <PARAM id="gain_match" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.28" />
+    <PARAM id="hc_order_h2_phase" value="45" />
+    <PARAM id="hc_order_h3_amp" value="0.25" />
+    <PARAM id="hc_order_h3_phase" value="-60" />
+    <PARAM id="hc_order_h5_amp" value="0.15" />
+    <PARAM id="hc_order_h5_phase" value="90" />
+    <PARAM id="hc_order_h7_amp" value="0.1" />
+    <PARAM id="hc_order_h7_phase" value="-32" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

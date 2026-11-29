@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="10 - Bounded Feedback" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.24" />
+    <PARAM id="hc_order_h3_amp" value="0.33" />
+    <PARAM id="hc_orders_topology" value="2" />
+    <PARAM id="hc_orders_topology_feedback_gain" value="0.45" />
+    <PARAM id="hc_orders_topology_feedback_mix" value="0.4" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>

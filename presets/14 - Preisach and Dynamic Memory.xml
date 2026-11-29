@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<HarmonicControlPreset name="14 - Preisach and Dynamic Memory" formatVersion="1">
+  <HarmonicControlStateV1>
+    <PARAM id="hc_mode" value="0" />
+    <PARAM id="hc_orders_enable" value="1" />
+    <PARAM id="hc_order_h2_amp" value="0.19" />
+    <PARAM id="hc_orders_memory" value="1" />
+    <PARAM id="hc_orders_memory_amount" value="0.38" />
+    <PARAM id="hc_orders_memory_model" value="2" />
+    <PARAM id="hc_orders_memory_width" value="1.13" />
+    <PARAM id="hc_orders_dynamics" value="1" />
+    <PARAM id="hc_orders_program_release" value="0.64" />
+    <PARAM id="hc_orders_memory_to_threshold" value="4.0" />
+    <PARAM id="hc_orders_memory_transient_rate" value="-0.35" />
+  </HarmonicControlStateV1>
+</HarmonicControlPreset>
